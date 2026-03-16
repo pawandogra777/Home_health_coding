@@ -1,0 +1,263 @@
+import pandas as pd
+
+# -----------------------------
+# Load all reference tables
+# -----------------------------
+clinical_groups = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Clinical_Groups.txt", sep="\t")
+code_first = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Code_First_Conditions.txt", sep="\t")
+comorbidity_groups = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Comorbidity_Groups.txt", sep="\t")
+comorbidity_interactions = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Comorbidity_Interactions.txt", sep="\t")
+diagnosis_codes = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Diagnosis_Codes.txt", sep="\t")
+diagnosis_subchapters = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Diagnosis_Subchapters.txt", sep="\t")
+fi_responses = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\FI_Responses.txt", sep="\t")
+hipps_structure = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\HIPPS_Structure.txt", sep="\t")
+return_codes = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Return_Codes.txt", sep="\t")
+validity_flags = pd.read_csv(r"C:\Users\pgupta\Desktop\Home_health_coding\hhgs.v07.1.26.r0.software.p\HomeHealthGrouperSoftware\tables\Versions\07126\RT\Validity_Flags.txt", sep="\t")
+
+# -----------------------------
+# Example: Input patient claim
+# -----------------------------
+
+# patient_claim = {
+#     "DX1": "S060X0A",                  # Principal diagnosis (must exist)
+#     "DX2": ["S061X0A", "S062X5A"],     # Secondary diagnoses (must exist)
+#     "FI_scores": {                     
+#         "M1800": 2,
+#         "M1810": 3,
+#         "M1820": 1,
+#         "M1830": 2,
+#         "M1840": 3,
+#         "M1850": 2,
+#         "M1860": 4,
+#         "M1033": -1                      # Risk for Hospitalization (added)
+#     },
+#     "Source_Timing": "1"               # Community Early
+# }
+
+# patient_claim = {
+#     "DX1": "E119",                  # Principal diagnosis
+#     # "DX2": ["I509", "J441"],       # Secondary diagnoses with comorbidities
+#     "FI_scores": {                     
+#         "M1800": 2,
+#         "M1810": 3,
+#         "M1820": 1,
+#         "M1830": 2,
+#         "M1840": 3,
+#         "M1850": 2,
+#         "M1860": 4,
+#         "M1033": 1
+#     },
+#     "Source_Timing": "1"
+# }
+patient_claim = {
+    # "DX1": "I509",
+    "DX1": "L03011",  # Principal diagnosis
+    # "DX2": ["J441", "I25119"],       # Secondary diagnoses with comorbidities
+    "FI_scores": {                     
+        "M1800": 2,
+        "M1810": 3,
+        "M1820": 1,
+        "M1830": 2,
+        "M1840": 3,
+        "M1850": 2,
+        "M1860": 4,
+        "M1033": 1
+    },
+    "Source_Timing": "1"
+}
+
+# -----------------------------
+# 1️⃣ Check principal diagnosis validity
+# -----------------------------
+def check_validity(dx):
+    if dx not in diagnosis_codes['DIAGNOSIS'].values:
+        return "Invalid PDX"
+    return "Valid"
+
+validity = check_validity(patient_claim['DX1'])
+print("PDX Validity:", validity)
+
+# -----------------------------
+# 2️⃣ Compute total FI points
+# -----------------------------
+def compute_total_fi_points(fi_scores, fi_responses):
+    total_points = 0
+    for field, score in fi_scores.items():
+        row = fi_responses[(fi_responses['FIELD'] == field) & (fi_responses['RESPONSE'] == score)]
+        # print("row",row)
+        if not row.empty:
+            total_points += int(row['RESPONSE_CATEGORY_POINT'].values[0])
+            # print("total_points",total_points)
+    return total_points
+
+total_points = compute_total_fi_points(patient_claim['FI_scores'], fi_responses)
+print("Total FI Points:", total_points)
+
+# -----------------------------
+# 3️⃣ Map FI points to Functional Level using Clinical Groups
+# -----------------------------
+def map_fi_to_level(total_points, clinical_group_id, clinical_groups):
+    row = clinical_groups[clinical_groups['ID'] == clinical_group_id]
+    # print("row",row)
+    if row.empty:
+        return "Unknown"
+    low_point = int(row['LOW_POINT'].values[0])
+    high_point = int(row['HIGH_POINT'].values[0])
+    if total_points < low_point:
+        return "A"  # Low
+    elif total_points <= high_point:
+        return "B"  # Medium
+    else:
+        return "C"  # High
+
+# -----------------------------
+# 4️⃣ Determine Clinical Group
+# -----------------------------
+def get_clinical_group(dx):
+    row = diagnosis_codes[diagnosis_codes['DIAGNOSIS'] == dx]
+    # print("row",row)
+    if not row.empty:
+        return row['CLINICAL_GROUP'].values[0]  # Return A–L code for HIPPS
+    return "NA"
+
+clinical_group_id = get_clinical_group(patient_claim['DX1'])
+functional_level = map_fi_to_level(total_points, clinical_group_id, clinical_groups)
+print("Clinical Group:", clinical_group_id)
+print("Functional Level:", functional_level)
+
+# -----------------------------
+# 5️⃣ Compute Comorbidity (HIPPS codes 1/2/3)
+# -----------------------------
+def get_subchapter(dx, subchapters_df):
+    """
+    Returns the subchapter ID of a given diagnosis code (DX1/DX2)
+    by checking which DX_FROM → DX_TO range it falls into.
+    """
+    for _, row in subchapters_df.iterrows():
+        if row['DX_FROM'] <= dx <= row['DX_TO']:
+            return row['ID']
+    return None  # Not found
+
+
+def compute_comorbidity(dx_list, pdx, subchapters_df, diagnosis_codes_df, interactions_df):
+    """
+    Compute HIPPS 4 (Comorbidity Level) according to HHC rules.
+    Returns HIPPS 4 code ('1', '2', '3') and prints detailed info.
+    """
+    if not dx_list:
+        print("----------------------- Comorbidity (HIPPS 4) --------------------------------------------")
+        print("    -INFO : No Secondary Diagnosis present")
+        print("    -INFO : HIPPS Position 4 = 1 (No comorbidity)")
+        return "1"
+    # print("pdx",pdx)
+    # print("subchapters_df",subchapters_df)
+    # print("pdx",pdx)
+    
+    pdx_subchapter = get_subchapter(pdx, subchapters_df)
+    # print("pdx_subchapter",pdx_subchapter)
+    eligible_sdxs = []
+    
+    print("----------------------- Comorbidity (HIPPS 4) --------------------------------------------")
+    print("dx_list",dx_list)
+    # Step 1: Find eligible SDXs
+    for idx, dx in enumerate(dx_list, start=1):
+        dx_name = diagnosis_codes_df.loc[diagnosis_codes_df['DIAGNOSIS']==dx, 'DESCRIPTION'].values
+        # print("dx_name",dx_name)
+        dx_name = dx_name[0] if dx_name.size > 0 else "Unknown"
+        print(f"-Secondary Diagnosis({idx}) : {dx} : {dx_name}")
+        
+        dx_subchapter = get_subchapter(dx, subchapters_df)
+        # print("dx_subchapter",dx_subchapter)
+        if dx_subchapter == pdx_subchapter:
+            print(f"    -INFO : SDX = {dx} ({dx_name}) has comorbidity but from the same DX subchapter as PDX ({pdx_subchapter}). Not eligible for comorbidity determination")
+            continue
+
+        comorb_group = diagnosis_codes_df.loc[diagnosis_codes_df['DIAGNOSIS']==dx, 'COMORBIDITY_GROUP'].values
+        # print('comorb_group',comorb_group)
+        if comorb_group.size == 0 or comorb_group[0] == "No_group":
+            print(f"    -INFO : SDX = {dx} ({dx_name}) has no comorbidity group. Not eligible for comorbidity determination")
+            continue
+        
+        # Eligible SDX
+        group = comorb_group[0]
+        eligible_sdxs.append((dx, group))
+        # print("eligible_sdxs",eligible_sdxs)
+        print(f"    -INFO : SDX = {dx} ({dx_name}) with Comorbidity Group = {group} is eligible for comorbidity determination")
+    
+    # Step 2: Check interactions **with PDX only**
+    # Step 2: Check interactions between SDX groups
+    interaction_count = 0
+    
+    groups = [group for dx, group in eligible_sdxs]
+    
+    for i in range(len(groups)):
+        for j in range(i + 1, len(groups)):
+            g1 = groups[i]
+            g2 = groups[j]
+    
+            interactions = interactions_df[
+                ((interactions_df['GROUP1'] == g1) & (interactions_df['GROUP2'] == g2)) |
+                ((interactions_df['GROUP1'] == g2) & (interactions_df['GROUP2'] == g1))
+            ]
+    
+            if not interactions.empty:
+                interaction_count += 1
+
+    # Step 3: Determine HIPPS 4
+    if not eligible_sdxs:
+        hipps4 = "1"  # No eligible SDX
+    elif interaction_count == 0:
+        hipps4 = "1"  # Eligible SDX but no interactions → HIPPS 4 = 1
+    elif interaction_count == 1:
+        hipps4 = "2"
+    else:
+        hipps4 = "3"
+    
+    print(f"    -INFO : HIPPS Position 4 = {hipps4} ({'No comorbidity' if hipps4=='1' else 'Low' if hipps4=='2' else 'High'} comorbidity)")
+    return hipps4
+comorbidity_level = compute_comorbidity(
+    patient_claim.get('DX2', []), 
+    patient_claim['DX1'], 
+    diagnosis_subchapters,
+    diagnosis_codes,          
+    comorbidity_interactions
+)
+print("Comorbidity Level:", comorbidity_level)
+
+def get_position5(patient_claim=None, comorb_level=None, functional_level=None):
+    """
+    Determine HIPPS Position 5 (Extra/Optional)
+    
+    Rules (example logic):
+    - Default = "1" (no adjustment)
+    - "2" if patient has high comorbidity (HIPPS Position 4 = "3")
+    - "3" if functional level = "C" (highest ADL impairment)
+    - Can be extended for payer/program-specific adjustments
+    """
+    # Default
+    pos5 = "1"
+
+    # # Example adjustment rules
+    # if comorb_level == "3":
+    #     pos5 = "2"  # High comorbidity → adjustment applied
+    # elif functional_level == "C":
+    #     pos5 = "3"  # Severe functional impairment → adjustment applied
+
+    # # Additional custom rules can go here, e.g., special programs
+    # # if patient_claim and patient_claim.get("Special_Program") == True:
+    # #     pos5 = "4"
+
+    return pos5
+position5 = get_position5(patient_claim, comorbidity_level, functional_level)
+print("Position 5 (Extra/Optional):", position5)
+def generate_hipps_code(source, clinical, func, comorb,risk):
+    return f"{source}{clinical}{func}{comorb}{risk}"
+
+hipps_code = generate_hipps_code(
+    patient_claim['Source_Timing'], 
+    clinical_group_id, 
+    functional_level, 
+    comorbidity_level,
+    position5
+)
+print("HIPPS Code:", hipps_code)
